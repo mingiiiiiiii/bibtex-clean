@@ -15,7 +15,13 @@ const TEX_CHARS = {
   '·': '{\\(\\cdot\\)}', 'µ': '{\\(\\mu\\)}', '‰': '{\\textperthousand}',
   'ß': '{\\ss}', 'å': '{\\aa}', 'Å': '{\\AA}', 'ø': '{\\o}', 'Ø': '{\\O}', 'æ': '{\\ae}', 'Æ': '{\\AE}',
   'œ': '{\\oe}', 'Œ': '{\\OE}', 'ł': '{\\l}', 'Ł': '{\\L}', 'ı': '{\\i}',
+  // Math symbols frequent in security/crypto titles. dblp's notation for these
+  // is unconfirmed; \mathbb needs amssymb.
+  'ℤ': '{\\(\\mathbb{Z}\\)}', '𝔽': '{\\(\\mathbb{F}\\)}', 'ℓ': '{\\(\\ell\\)}', '∞': '{\\(\\infty\\)}',
+  '×': '{\\(\\times\\)}', '≠': '{\\(\\neq\\)}', '≤': '{\\(\\leq\\)}', '≥': '{\\(\\geq\\)}', '≡': '{\\(\\equiv\\)}',
+  '¹': '{\\(^1\\)}', '²': '{\\(^2\\)}', '³': '{\\(^3\\)}', '°': '{\\(^\\circ\\)}',
 };
+const TEX_CHARS_PATTERN = new RegExp(`[${Object.keys(TEX_CHARS).join('').replace(/[\\\]^-]/g, '\\$&')}]`, 'gu');
 // Combining marks (after NFD) -> accent commands.
 const TEX_ACCENTS = { '\u0300': '`', '\u0301': "'", '\u0302': '^', '\u0303': '~', '\u0304': '=', '\u0306': 'u', '\u0307': '.', '\u0308': '"', '\u030a': 'r', '\u030b': 'H', '\u030c': 'v', '\u0327': 'c', '\u0328': 'k' };
 // Greek letters in Unicode order from alpha (the slot after rho is the final sigma).
@@ -49,7 +55,7 @@ async function searchDblp(text) {
 // commands, e.g. & -> {\&}, ü -> {\"{u}}, σ -> {\(\sigma\)}. Raw UTF-8 breaks
 // BibTeX styles that abbreviate names, and LaTeX rejects raw Greek letters.
 function texEscape(text) {
-  return text.replace(/[\\^{}&%#_$·µ‰ßåÅøØæÆœŒłŁı]/g, char => TEX_CHARS[char])
+  return text.replace(TEX_CHARS_PATTERN, char => TEX_CHARS[char])
     .replace(/[ΓΔΘΛΞΠΣΥΦΨΩα-ξπ-ω]/g, letter => {
       const code = letter.charCodeAt(0), name = GREEK[(code - 0x391) % 32];
       return `{\\(\\${code < 0x3b1 ? name[0].toUpperCase() + name.slice(1) : name}\\)}`;
