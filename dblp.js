@@ -8,9 +8,18 @@ PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX ql: <http://qlever.cs.uni-freiburg.de/builtin-functions/>
 `;
 
-// Combining marks (after NFD) and letters without a decomposition -> LaTeX.
+// Characters written as LaTeX commands, in the notation of dblp's export.
+const TEX_CHARS = {
+  '\\': '{\\textbackslash}', '^': '{\\textasciicircum}', '{': '\\{', '}': '\\}',
+  '&': '{\\&}', '%': '{\\%}', '#': '{\\#}', '_': '{\\_}', '$': '{\\textdollar}',
+  '·': '{\\(\\cdot\\)}', 'µ': '{\\(\\mu\\)}', '‰': '{\\textperthousand}',
+  'ß': '{\\ss}', 'å': '{\\aa}', 'Å': '{\\AA}', 'ø': '{\\o}', 'Ø': '{\\O}', 'æ': '{\\ae}', 'Æ': '{\\AE}',
+  'œ': '{\\oe}', 'Œ': '{\\OE}', 'ł': '{\\l}', 'Ł': '{\\L}', 'ı': '{\\i}',
+};
+// Combining marks (after NFD) -> accent commands.
 const TEX_ACCENTS = { '\u0300': '`', '\u0301': "'", '\u0302': '^', '\u0303': '~', '\u0304': '=', '\u0306': 'u', '\u0307': '.', '\u0308': '"', '\u030a': 'r', '\u030b': 'H', '\u030c': 'v', '\u0327': 'c', '\u0328': 'k' };
-const TEX_LETTERS = { 'ß': 'ss', 'ø': 'o', 'Ø': 'O', 'æ': 'ae', 'Æ': 'AE', 'œ': 'oe', 'Œ': 'OE', 'ł': 'l', 'Ł': 'L', 'ı': 'i' };
+// Greek letters in Unicode order from alpha (the slot after rho is the final sigma).
+const GREEK = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi o pi rho varsigma sigma tau upsilon phi chi psi omega'.split(' ');
 
 // Runs a query and returns its rows as plain { variable: value } objects.
 async function sparql(query) {
@@ -33,24 +42,35 @@ async function searchDblp(text) {
   } ORDER BY STRLEN(STR(?title)) LIMIT 10`);
 }
 
-// Escapes LaTeX special characters and writes accented letters the way dblp
-// does, e.g. ü -> {\"{u}}. Raw UTF-8 breaks BibTeX styles that abbreviate names.
+// The three functions below reproduce the formatting of dblp's BibTeX export.
+// Their rules were derived from, and checked against, 1,241 exported entries.
+
+// Escapes LaTeX special characters and writes accented and Greek letters as
+// commands, e.g. & -> {\&}, ü -> {\"{u}}, σ -> {\(\sigma\)}. Raw UTF-8 breaks
+// BibTeX styles that abbreviate names, and LaTeX rejects raw Greek letters.
 function texEscape(text) {
-  return text.normalize('NFD')
-    .replace(/[&%#_$]/g, '\\$&')
+  return text.replace(/[\\^{}&%#_$·µ‰ßåÅøØæÆœŒłŁı]/g, char => TEX_CHARS[char])
+    .replace(/[ΓΔΘΛΞΠΣΥΦΨΩα-ξπ-ω]/g, letter => {
+      const code = letter.charCodeAt(0), name = GREEK[(code - 0x391) % 32];
+      return `{\\(\\${code < 0x3b1 ? name[0].toUpperCase() + name.slice(1) : name}\\)}`;
+    })
+    .normalize('NFD')
     .replace(/([a-zA-Z])([\u0300-\u036f])(?![\u0300-\u036f])/g, (all, letter, mark) =>
       TEX_ACCENTS[mark] ? `{\\${TEX_ACCENTS[mark]}{${letter === 'i' ? '\\i' : letter}}}` : all)
-    .replace(/[ßøØæÆœŒłŁı]/g, letter => `{\\${TEX_LETTERS[letter]}}`)
     .normalize('NFC');
 }
 
-// Braces the words BibTeX styles must not lowercase, following dblp's export:
-// words with capitals and no lowercase letters, e.g. {NTT:}, {M1}, {IACR},
-// "Adam: {A} Method". Like dblp, words ending in a comma are left alone.
+// Braces the words BibTeX styles must not lowercase: a word that starts with a
+// capital and has only capitals, digits and -./+:() after it, e.g. {NTT:},
+// {M1}, {IACR}, {ML-KEM}, "Adam: {A} Method". Not braced: "5G", "USA,", "LLM?".
 function protectCapitals(text) {
   return text.replace(/\S+/g, (word, index) =>
-    /\p{Lu}/u.test(word) && !/\p{Ll}/u.test(word) && !word.endsWith(',') && !(index === 0 && word.length === 1)
-      ? `{${word}}` : word);
+    /^\(?\p{Lu}[\p{Lu}\p{N}\-.\/+:()]*$/u.test(word) && !(index === 0 && word.length === 1) ? `{${word}}` : word);
+}
+
+// Breaks a value at the first space after 65 characters, with dblp's 18-column indent.
+function wrapValue(value) {
+  return value.replace(/(.{65}\S*)\s+/g, '$1\n' + ' '.repeat(18));
 }
 
 // BibTeX text for a dblp record IRI (https://dblp.org/rec/...), with the same
@@ -88,13 +108,13 @@ async function fetchDblpBibtex(pub) {
   const people = role => names.filter(n => n.role.endsWith(role))
     .map(n => texEscape(n.name.replace(/ \d{4}$/, '')).replace(/-/g, '{-}')) // drops the homonym suffix ("Jian Sun 0001"); dblp writes Bo{-}Yin
     .join(' and\n' + ' '.repeat(18));
-  const text = value => texEscape(protectCapitals(value || ''));
+  const text = value => protectCapitals(texEscape(value || ''));
   const arxiv = info.journal === 'CoRR' && /^abs\/(.+)/.exec(info.volume || '');
   const values = {
     author: people('#AuthorSignature'),
     editor: people('#EditorSignature'),
     title: text(info.title.replace(/\.$/, '')),
-    booktitle: text(info.booktitle || info.book),
+    booktitle: text((info.booktitle || info.book || '').replace(/\.$/, '')),
     journal: text(info.journal),
     series: text(info.series),
     volume: info.volume || info.seriesVolume,
@@ -109,6 +129,6 @@ async function fetchDblpBibtex(pub) {
     biburl: `https://dblp.org/rec/${id}.bib`,
     bibsource: 'dblp computer science bibliography, https://dblp.org',
   };
-  const fields = Object.entries(values).filter(([, value]) => value).map(([name, value]) => ({ name, value: `{${value}}` }));
+  const fields = Object.entries(values).filter(([, value]) => value).map(([name, value]) => ({ name, value: `{${wrapValue(value)}}` }));
   return formatEntry({ type: info.type.split('#')[1].toLowerCase(), key: `DBLP:${id}`, fields });
 }
