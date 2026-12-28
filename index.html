@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dblp BibTeX 정리</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 0 0 .4rem; display: flex; align-items: center; gap: .6rem; min-height: 2rem; }
+  p { margin: .25rem 0 1rem; opacity: .75; }
+  fieldset { border: 1px solid #8886; border-radius: 6px; margin: 0 0 1rem; display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
+  legend { font-weight: 600; padding: 0 .4rem; }
+  label { white-space: nowrap; }
+  label small { opacity: .65; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } }
+  textarea { width: 100%; height: 28rem; box-sizing: border-box; padding: .6rem; font: .82rem/1.45 ui-monospace, monospace; resize: vertical; }
+  #status { font-weight: normal; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>dblp BibTeX 정리</h1>
+<p>dblp에서 복사한 BibTeX를 입력창에 붙여 넣으면, 선택한 항목을 지운 결과가 클립보드에 자동으로 복사됩니다.</p>
+
+<fieldset id="fields"><legend>지울 항목</legend></fieldset>
+
+<fieldset>
+  <legend>추가 변환</legend>
+  <label><input type="checkbox" data-option="key"> citation key 바꾸기 <small>(vaswani2017attention)</small></label>
+  <label><input type="checkbox" data-option="venue"> 학회명에서 날짜·장소 제거 <small>(…, {ICML} 2020 뒤를 잘라냄)</small></label>
+  <label><input type="checkbox" data-option="arxiv"> arXiv 항목 정리 <small>(CoRR → arXiv preprint arXiv:1706.03762)</small></label>
+</fieldset>
+
+<div class="panes">
+  <section>
+    <h2>입력</h2>
+    <textarea id="input" wrap="off" spellcheck="false" autocomplete="off" autofocus placeholder="@inproceedings{DBLP:conf/...,&#10;  author       = {...},&#10;  ...&#10;}"></textarea>
+  </section>
+  <section>
+    <h2>결과 <button id="copy" type="button">복사</button> <span id="status" role="status"></span></h2>
+    <textarea id="output" wrap="off" spellcheck="false" readonly></textarea>
+  </section>
+</div>
+
+<script src="bibtex.js"></script>
+<script>
+const FIELDS = ['timestamp', 'biburl', 'bibsource', 'url', 'doi', 'editor', 'publisher', 'series', 'address', 'month', 'volume', 'number', 'pages', 'eprinttype', 'eprint'];
+const ALWAYS_KEPT = ['author', 'title', 'booktitle', 'journal', 'year'];
+const STORAGE_KEY = 'bibtex-clean';
+
+const state = JSON.parse(localStorage.getItem(STORAGE_KEY)) ||
+  { remove: ['timestamp', 'biburl', 'bibsource'], key: false, venue: false, arxiv: false };
+
+const input = document.getElementById('input');
+const output = document.getElementById('output');
+const status = document.getElementById('status');
+const fieldsBox = document.getElementById('fields');
+let shownFields = '';
+
+function saveAndRun() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  run();
+}
+
+// Checkboxes for the usual dblp fields plus any other field found in the input.
+function renderFields(entries) {
+  const seen = entries.flatMap(e => e.fields.map(f => f.name));
+  const names = [...new Set([...FIELDS, ...state.remove, ...seen])].filter(n => !ALWAYS_KEPT.includes(n));
+  if (names.join() === shownFields) return;
+  shownFields = names.join();
+  fieldsBox.replaceChildren(fieldsBox.firstElementChild, ...names.map(name => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = state.remove.includes(name);
+    box.onchange = () => {
+      state.remove = box.checked ? [...state.remove, name] : state.remove.filter(n => n !== name);
+      saveAndRun();
+    };
+    label.append(box, ' ' + name);
+    return label;
+  }));
+}
+
+function copy() {
+  navigator.clipboard.writeText(output.value).then(
+    () => { status.textContent = '클립보드에 복사했습니다.'; },
+    () => { status.textContent = '자동 복사에 실패했습니다. 복사 버튼을 눌러 주세요.'; });
+}
+
+function run() {
+  const entries = parseBibtex(input.value);
+  renderFields(entries);
+  output.value = entries.map(e => formatEntry(cleanEntry(e, state))).join('\n');
+  if (entries.length) copy();
+  else status.textContent = input.value.trim() ? 'BibTeX 항목을 찾지 못했습니다.' : '';
+}
+
+for (const box of document.querySelectorAll('[data-option]')) {
+  box.checked = state[box.dataset.option];
+  box.onchange = () => { state[box.dataset.option] = box.checked; saveAndRun(); };
+}
+input.oninput = run;
+document.getElementById('copy').onclick = () => { if (output.value) copy(); };
+run();
+</script>
+</body>
+</html>
