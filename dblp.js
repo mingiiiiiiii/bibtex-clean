@@ -9,8 +9,10 @@ PREFIX ql: <http://qlever.cs.uni-freiburg.de/builtin-functions/>
 `;
 
 // Characters written as LaTeX commands, in the notation of dblp's export.
+// Literal braces become commands too: \{ would still count as a brace when
+// BibTeX matches delimiters, so a lone one would break the entry.
 const TEX_CHARS = {
-  '\\': '{\\textbackslash}', '^': '{\\textasciicircum}', '{': '\\{', '}': '\\}',
+  '\\': '{\\textbackslash}', '^': '{\\textasciicircum}', '{': '{\\textbraceleft}', '}': '{\\textbraceright}',
   '&': '{\\&}', '%': '{\\%}', '#': '{\\#}', '_': '{\\_}', '$': '{\\textdollar}',
   '·': '{\\(\\cdot\\)}', 'µ': '{\\(\\mu\\)}', '‰': '{\\textperthousand}',
   'ß': '{\\ss}', 'å': '{\\aa}', 'Å': '{\\AA}', 'ø': '{\\o}', 'Ø': '{\\O}', 'æ': '{\\ae}', 'Æ': '{\\AE}',
@@ -84,7 +86,11 @@ function wrapValue(value) {
 
 // BibTeX text for a dblp record IRI (https://dblp.org/rec/...), with the same
 // fields and layout as dblp's own export (timestamp is not available).
+// Everything the service returns is treated as untrusted text: it ends up in
+// a LaTeX build, so nothing may add commands or unbalance the entry's braces.
 async function fetchDblpBibtex(pub) {
+  // The IRI is placed inside <...> in the queries and becomes the citation key.
+  if (!/^https:\/\/dblp\.org\/rec\/[^\s<>"{}|\\^`,]+$/.test(pub)) throw new Error(`Unexpected record IRI: ${pub}`);
   const [[info], names] = await Promise.all([
     sparql(`SELECT * WHERE {
       VALUES ?pub { <${pub}> }
@@ -114,11 +120,18 @@ async function fetchDblpBibtex(pub) {
     } ORDER BY ?ordinal`),
   ]);
 
+  if (!info) throw new Error(`No bibliographic data for ${pub}`);
+  const type = (info.type.split('#')[1] || '').toLowerCase();
+  if (!/^[a-z]+$/.test(type)) throw new Error(`Unexpected entry type: ${info.type}`);
+
   const id = pub.replace('https://dblp.org/rec/', '');
   const people = role => names.filter(n => n.role.endsWith(role))
     .map(n => texEscape(n.name.replace(/ \d{4}$/, '')).replace(/-/g, '{-}')) // drops the homonym suffix ("Jian Sun 0001"); dblp writes Bo{-}Yin
     .join(' and\n' + ' '.repeat(18));
   const text = value => texTitle(value || '');
+  const plainText = value => texEscape(value || '');
+  // Styles print url and doi verbatim, so these are percent-encoded instead of escaped.
+  const link = value => (value || '').replace(/[{}\\\s]/g, char => encodeURIComponent(char));
   const arxiv = info.journal === 'CoRR' && /^abs\/(.+)/.exec(info.volume || '');
   const values = {
     author: people('#AuthorSignature'),
@@ -127,19 +140,19 @@ async function fetchDblpBibtex(pub) {
     booktitle: text((info.booktitle || info.book || '').replace(/\.$/, '')),
     journal: text(info.journal),
     series: text(info.series),
-    volume: info.volume || info.seriesVolume,
-    number: info.number,
-    pages: info.pages && info.pages.replace(/-+/g, '--'),
+    volume: plainText(info.volume || info.seriesVolume),
+    number: plainText(info.number),
+    pages: plainText(info.pages).replace(/-+/g, '--'),
     publisher: text(info.publisher || info.partPublisher),
     school: text(info.school),
-    year: info.year,
-    url: info.url,
-    doi: info.doi && info.doi.replace('https://doi.org/', ''),
+    year: plainText(info.year),
+    url: link(info.url),
+    doi: link(info.doi).replace('https://doi.org/', ''),
     eprinttype: arxiv && 'arXiv',
-    eprint: arxiv && arxiv[1],
+    eprint: arxiv && plainText(arxiv[1]),
     biburl: `https://dblp.org/rec/${id}.bib`,
     bibsource: 'dblp computer science bibliography, https://dblp.org',
   };
   const fields = Object.entries(values).filter(([, value]) => value).map(([name, value]) => ({ name, value: `{${wrapValue(value)}}` }));
-  return formatEntry({ type: info.type.split('#')[1].toLowerCase(), key: `DBLP:${id}`, fields });
+  return formatEntry({ type, key: `DBLP:${id}`, fields });
 }
