@@ -3,12 +3,18 @@
 
 const STOP_WORDS = new Set(['a', 'an', 'the', 'on', 'of', 'for', 'in', 'to', 'and', 'with', 'from', 'by', 'at']);
 const MONTH = /^(January|February|March|April|May|June|July|August|September|October|November|December)$/;
+const NAME_SUFFIX = 'Jr\\.?|Sr\\.?|II|III|IV';
+// Letters that have no accent to strip, for citation keys.
+const KEY_LETTERS = { 'ß': 'ss', 'ø': 'o', 'Ø': 'O', 'æ': 'ae', 'Æ': 'AE', 'œ': 'oe', 'Œ': 'OE', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i' };
 
-// Returns [{ type, key, fields: [{ name, value }] }].
+// Returns [{ type, key, fields: [{ name, value }], complete }]. `complete` is
+// false when the entry could not be read up to its closing brace, in which
+// case some of its fields are missing.
 function parseBibtex(text) {
   const entries = [];
   const header = /@(\w+)\s*\{\s*([^,\s{}]+)\s*,/g;
   const fieldStart = /[\s,]*([\w-]+)\s*=\s*/y;
+  const entryEnd = /[\s,]*\}/y;
   let h;
   while ((h = header.exec(text))) {
     const fields = [];
@@ -28,7 +34,8 @@ function parseBibtex(text) {
       }
       fields.push({ name: f[1].toLowerCase(), value: text.slice(start, i).trim() });
     }
-    entries.push({ type: h[1], key: h[2], fields });
+    entryEnd.lastIndex = i;
+    entries.push({ type: h[1], key: h[2], fields, complete: entryEnd.test(text) });
     header.lastIndex = i;
   }
   return entries;
@@ -42,40 +49,74 @@ function plain(value) {
     .replace(/\\[a-zA-Z]+\s*|\\./g, '').replace(/[{}"]/g, '').replace(/~/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-// First author's last name + year + first significant title word, e.g. vaswani2017attention.
+// True for one complete {...} or "..." string, as opposed to a number, a
+// macro or a # concatenation.
+function isSingleString(value) {
+  const close = { '{': '}', '"': '"' }[value[0]];
+  if (!close) return false;
+  for (let i = 1, depth = 0; i < value.length; i++) {
+    const c = value[i];
+    if (c === close && depth === 0) return i === value.length - 1;
+    if (c === '{') depth++;
+    else if (c === '}') depth--;
+  }
+  return false;
+}
+
+// Lowercase ASCII letters and digits of `text`: accents dropped, ß -> ss, ø -> o.
+function keyPart(text) {
+  return text.replace(/[ßøØæÆœŒłŁđĐı]/g, letter => KEY_LETTERS[letter])
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+// First author's last name + year + first significant title word, e.g.
+// vaswani2017attention. Empty when the name has no Latin letters.
 function citationKey(author, year, title) {
   const first = plain(author).split(/ and /i)[0]
     .replace(/ \d+$/, '') // dblp homonym suffix, e.g. "Wei Wang 0001"
-    .replace(/ (Jr\.?|Sr\.?|II|III|IV)$/, '');
+    .replace(new RegExp(` (${NAME_SUFFIX})$`), '');
   const last = first.includes(',') ? first.split(',')[0] : first.split(' ').pop();
-  const word = plain(title).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .split(/[^a-z0-9]+/).find(w => w && !STOP_WORDS.has(w));
-  return last.normalize('NFD').toLowerCase().replace(/[^a-z]/g, '') + plain(year).replace(/\D/g, '') + (word || '');
+  const name = keyPart(last).replace(/[^a-z]/g, '');
+  const word = keyPart(plain(title)).split(/[^a-z0-9]+/).find(w => w && !STOP_WORDS.has(w));
+  return name && name + plain(year).replace(/\D/g, '') + (word || '');
 }
 
 // Cuts a booktitle right after the first "<Name> <year>" (e.g. "{ICML} 2020"),
-// dropping the date and location that dblp appends after it. A leading tag
-// such as "{CCS} '21:" is not that point: the conference name comes after it.
+// dropping the date and location that dblp appends after it. That point is
+// not where the name goes on after the year: a leading tag ("{CCS} '21: ...")
+// or a year inside the name ("the IEEE 2025 International Conference ...").
 function stripVenueDetails(value) {
   const nameYear = /([^\s,]+)\s+(?:'\d\d|(?:19|20)\d\d)(?!\d)/g;
   let m;
   while ((m = nameYear.exec(value))) {
     const name = m[1].replace(/[{}"]/g, '');
-    if (!/^[A-Z]/.test(name) || MONTH.test(name) || value[nameYear.lastIndex] === ':') continue;
+    const nameGoesOn = /^(:|\}*\s+[\p{L}\p{N}{(])/u.test(value.slice(nameYear.lastIndex));
+    if (!/^[A-Z]/.test(name) || MONTH.test(name) || nameGoesOn) continue;
     const cut = value.slice(0, nameYear.lastIndex) + value.slice(-1);
     return cut.split('{').length === cut.split('}').length ? cut : value;
   }
   return value;
 }
 
+// "Ronald E. Thompson III" -> "Thompson, III, Ronald E." for every name in an
+// author or editor value. BibTeX takes the last word as the surname, so the
+// form dblp exports prints as "R. E. T. III". Lowercase particles stay with
+// the surname ("van Beethoven").
+function fixNameSuffixes(value) {
+  if (!isSingleString(value)) return value;
+  const name = new RegExp(`^(.+?)\\s+((?:\\p{Ll}\\S*\\s+)*\\S+)\\s+(${NAME_SUFFIX})$`, 'u');
+  const names = value.slice(1, -1).split(/(\s+and\s+)/); // separators are kept at odd indexes
+  return value[0] + names.map((part, i) => i % 2 || part.includes(',') ? part : part.replace(name, '$2, $3, $1')).join('') + value.slice(-1);
+}
+
 // options: { remove: [field names], key, venue, arxiv, dropUrl, keepCase }
 function cleanEntry(entry, options) {
-  let fields = entry.fields.map(f => ({ ...f }));
+  let fields = entry.fields.map(f => ['author', 'editor'].includes(f.name) ? { ...f, value: fixNameSuffixes(f.value) } : { ...f });
   const field = name => fields.find(f => f.name === name);
   let key = entry.key;
 
   if (options.key && field('author') && field('year') && field('title')) {
-    key = citationKey(field('author').value, field('year').value, field('title').value);
+    key = citationKey(field('author').value, field('year').value, field('title').value) || entry.key;
   }
   if (options.venue && field('booktitle')) {
     field('booktitle').value = stripVenueDetails(field('booktitle').value);
@@ -90,31 +131,35 @@ function cleanEntry(entry, options) {
       fields = fields.filter(f => f !== volume && f.name !== 'eprint' && f.name !== 'eprinttype');
     }
   }
-  if (options.keepCase && field('title')) {
+  if (options.keepCase && field('title') && isSingleString(field('title').value)) {
     // An extra pair of braces stops styles from lowercasing the title.
     const title = field('title');
     title.value = `${title.value[0]}{${title.value.slice(1, -1)}}${title.value.slice(-1)}`;
   }
   fields = fields.filter(f => !options.remove.includes(f.name));
-  // Only when the doi itself is kept; entries without one (ePrint, USENIX) keep their url.
-  if (options.dropUrl && field('doi')) {
+  // Only when a doi is actually kept; entries without one (ePrint, USENIX) keep their url.
+  if (options.dropUrl && field('doi') && plain(field('doi').value)) {
     fields = fields.filter(f => f.name !== 'url');
   }
   return { type: entry.type, key, fields };
 }
 
 // Cleans all entries. Rewritten citation keys that come out equal within the
-// batch get a, b, c... appended.
+// batch get a, b, c... appended, skipping any suffixed key that is already in use.
 function cleanEntries(entries, options) {
   const cleaned = entries.map(entry => cleanEntry(entry, options));
   if (!options.key) return cleaned;
-  const total = new Map(), used = new Map();
+  const total = new Map(), next = new Map();
   cleaned.forEach(entry => total.set(entry.key, (total.get(entry.key) || 0) + 1));
+  const taken = new Set(total.keys());
+  const letters = n => (n >= 26 ? letters(Math.floor(n / 26) - 1) : '') + String.fromCharCode(97 + n % 26); // a..z, aa, ab, ...
   return cleaned.map(entry => {
     if (total.get(entry.key) === 1) return entry;
-    const index = used.get(entry.key) || 0;
-    used.set(entry.key, index + 1);
-    return { ...entry, key: entry.key + String.fromCharCode(97 + index) };
+    let n = next.get(entry.key) || 0, key;
+    do { key = entry.key + letters(n++); } while (taken.has(key));
+    next.set(entry.key, n);
+    taken.add(key);
+    return { ...entry, key };
   });
 }
 
