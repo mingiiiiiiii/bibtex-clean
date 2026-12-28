@@ -62,7 +62,7 @@ function stripVenueDetails(value) {
   return value;
 }
 
-// options: { remove: [field names], key, venue, arxiv }
+// options: { remove: [field names], key, venue, arxiv, dropUrl }
 function cleanEntry(entry, options) {
   let fields = entry.fields.map(f => ({ ...f }));
   const field = name => fields.find(f => f.name === name);
@@ -84,6 +84,10 @@ function cleanEntry(entry, options) {
     }
   }
   fields = fields.filter(f => !options.remove.includes(f.name));
+  // Only when the doi itself is kept; entries without one (ePrint, USENIX) keep their url.
+  if (options.dropUrl && field('doi')) {
+    fields = fields.filter(f => f.name !== 'url');
+  }
   return { type: entry.type, key, fields };
 }
 

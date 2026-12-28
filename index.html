@@ -43,6 +43,7 @@
   <label><input type="checkbox" data-option="key"> citation key 바꾸기 <small>(vaswani2017attention)</small></label>
   <label><input type="checkbox" data-option="venue"> 학회명에서 날짜·장소 제거 <small>(…, {ICML} 2020 뒤를 잘라냄)</small></label>
   <label><input type="checkbox" data-option="arxiv"> arXiv 항목 정리 <small>(CoRR → arXiv preprint arXiv:1706.03762)</small></label>
+  <label><input type="checkbox" data-option="dropUrl"> doi가 있으면 url 지우기 <small>(doi가 없는 항목의 url은 유지)</small></label>
 </fieldset>
 
 <div class="panes">
@@ -64,7 +65,7 @@ const ALWAYS_KEPT = ['author', 'title', 'booktitle', 'journal', 'year'];
 const STORAGE_KEY = 'bibtex-clean';
 
 const state = JSON.parse(localStorage.getItem(STORAGE_KEY)) ||
-  { remove: ['timestamp', 'biburl', 'bibsource'], key: false, venue: false, arxiv: false };
+  { remove: ['timestamp', 'biburl', 'bibsource'], key: false, venue: false, arxiv: false, dropUrl: false };
 
 const input = document.getElementById('input');
 const output = document.getElementById('output');
