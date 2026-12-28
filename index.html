@@ -22,15 +22,18 @@
   .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
   @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } }
   textarea { width: 100%; height: 28rem; box-sizing: border-box; padding: .6rem; font: .82rem/1.45 ui-monospace, monospace; resize: vertical; }
-  #status { font-weight: normal; font-size: .9rem; }
+  .copy { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+  #copy { padding: .9rem 3.5rem; font: 600 1.25rem system-ui, sans-serif; color: #fff; background: #2563eb; border: 0; border-radius: 8px; cursor: pointer; }
+  #copy:hover:enabled { background: #1d4ed8; }
+  #copy:disabled { opacity: .4; cursor: default; }
 </style>
 </head>
 <body>
 <h1>dblp BibTeX 정리</h1>
-<p>논문 제목으로 검색해서 고르거나 dblp에서 복사한 BibTeX를 입력창에 붙여 넣으면, 선택한 항목을 지운 결과가 클립보드에 자동으로 복사됩니다.</p>
+<p>논문 제목으로 검색해서 고르거나 dblp에서 복사한 BibTeX를 입력창에 붙여 넣으면, 선택한 항목을 지운 결과가 표시됩니다. "결과 복사" 버튼을 누르면 클립보드에 복사됩니다.</p>
 
 <form id="search">
-  <input id="query" type="search" autocomplete="off" autofocus placeholder="논문 제목으로 dblp 검색 (단어는 끝까지 정확하게 입력)">
+  <input id="query" type="search" autocomplete="off" autofocus placeholder="논문 제목으로 dblp 검색 (단어 끝에 *를 붙이면 앞부분만으로 검색: dilith*)">
   <button>검색</button>
   <span id="search-status" role="status"></span>
 </form>
@@ -44,7 +47,13 @@
   <label><input type="checkbox" data-option="venue"> 학회명에서 날짜·장소 제거 <small>(…, {ICML} 2020 뒤를 잘라냄)</small></label>
   <label><input type="checkbox" data-option="arxiv"> arXiv 항목 정리 <small>(CoRR → arXiv preprint arXiv:1706.03762)</small></label>
   <label><input type="checkbox" data-option="dropUrl"> doi가 있으면 url 지우기 <small>(doi가 없는 항목의 url은 유지)</small></label>
+  <label><input type="checkbox" data-option="keepCase"> 제목 대소문자 유지 <small>(제목을 {{…}}로 감싸서 소문자로 바뀌지 않게 함)</small></label>
 </fieldset>
+
+<div class="copy">
+  <button id="copy" type="button" disabled>결과 복사</button>
+  <span id="status" role="status"></span>
+</div>
 
 <div class="panes">
   <section>
@@ -52,7 +61,7 @@
     <textarea id="input" wrap="off" spellcheck="false" autocomplete="off" placeholder="@inproceedings{DBLP:conf/...,&#10;  author       = {...},&#10;  ...&#10;}"></textarea>
   </section>
   <section>
-    <h2>결과 <button id="copy" type="button">복사</button> <span id="status" role="status"></span></h2>
+    <h2>결과</h2>
     <textarea id="output" wrap="off" spellcheck="false" readonly></textarea>
   </section>
 </div>
@@ -65,11 +74,12 @@ const ALWAYS_KEPT = ['author', 'title', 'booktitle', 'journal', 'year'];
 const STORAGE_KEY = 'bibtex-clean';
 
 const state = JSON.parse(localStorage.getItem(STORAGE_KEY)) ||
-  { remove: ['timestamp', 'biburl', 'bibsource'], key: false, venue: false, arxiv: false, dropUrl: false };
+  { remove: ['timestamp', 'biburl', 'bibsource'], key: false, venue: false, arxiv: false, dropUrl: false, keepCase: false };
 
 const input = document.getElementById('input');
 const output = document.getElementById('output');
 const status = document.getElementById('status');
+const copyButton = document.getElementById('copy');
 const fieldsBox = document.getElementById('fields');
 let shownFields = '';
 
@@ -98,18 +108,13 @@ function renderFields(entries) {
   }));
 }
 
-function copy() {
-  navigator.clipboard.writeText(output.value).then(
-    () => { status.textContent = '클립보드에 복사했습니다.'; },
-    () => { status.textContent = '자동 복사에 실패했습니다. 복사 버튼을 눌러 주세요.'; });
-}
-
+// Clearing the status on every change shows that the new result is not copied yet.
 function run() {
   const entries = parseBibtex(input.value);
   renderFields(entries);
   output.value = cleanEntries(entries, state).map(formatEntry).join('\n');
-  if (entries.length) copy();
-  else status.textContent = input.value.trim() ? 'BibTeX 항목을 찾지 못했습니다.' : '';
+  copyButton.disabled = !entries.length;
+  status.textContent = !entries.length && input.value.trim() ? 'BibTeX 항목을 찾지 못했습니다.' : '';
 }
 
 for (const box of document.querySelectorAll('[data-option]')) {
@@ -117,7 +122,9 @@ for (const box of document.querySelectorAll('[data-option]')) {
   box.onchange = () => { state[box.dataset.option] = box.checked; saveAndRun(); };
 }
 input.oninput = run;
-document.getElementById('copy').onclick = () => { if (output.value) copy(); };
+copyButton.onclick = () => navigator.clipboard.writeText(output.value).then(
+  () => { status.textContent = '클립보드에 복사했습니다.'; },
+  () => { status.textContent = '복사하지 못했습니다. 결과 칸의 내용을 직접 선택해서 복사해 주세요.'; });
 
 // Shows `message` while a dblp request runs, then the text the task returns (if any).
 const searchStatus = document.getElementById('search-status');
@@ -149,7 +156,7 @@ document.getElementById('search').onsubmit = event => {
       item.append(button);
       return item;
     }));
-    return hits.length ? '' : '검색 결과가 없습니다. 제목에 들어 있는 단어를 끝까지 정확하게 입력했는지 확인해 주세요.';
+    return hits.length ? '' : '검색 결과가 없습니다. 단어를 줄이거나 단어 끝에 *를 붙여서 다시 검색해 보세요.';
   });
 };
 run();
