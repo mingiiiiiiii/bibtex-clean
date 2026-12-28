@@ -44,11 +44,13 @@ function texEscape(text) {
     .normalize('NFC');
 }
 
-// Braces words that BibTeX styles must not lowercase: acronyms and mixed-case
-// names (BERT, ImageNet, 3D) and single capitals inside the title ("Adam: {A} Method").
-function protectCapitals(title) {
-  return title.replace(/[\p{L}\p{N}]+/gu, (word, index) =>
-    /.\p{Lu}/u.test(word) || (index > 0 && /^\p{Lu}$/u.test(word)) ? `{${word}}` : word);
+// Braces the words BibTeX styles must not lowercase, following dblp's export:
+// words with capitals and no lowercase letters, e.g. {NTT:}, {M1}, {IACR},
+// "Adam: {A} Method". Like dblp, words ending in a comma are left alone.
+function protectCapitals(text) {
+  return text.replace(/\S+/g, (word, index) =>
+    /\p{Lu}/u.test(word) && !/\p{Ll}/u.test(word) && !word.endsWith(',') && !(index === 0 && word.length === 1)
+      ? `{${word}}` : word);
 }
 
 // BibTeX text for a dblp record IRI (https://dblp.org/rec/...), with the same
@@ -84,20 +86,21 @@ async function fetchDblpBibtex(pub) {
 
   const id = pub.replace('https://dblp.org/rec/', '');
   const people = role => names.filter(n => n.role.endsWith(role))
-    .map(n => texEscape(n.name.replace(/ \d{4}$/, ''))) // homonym suffix, e.g. "Jian Sun 0001"
+    .map(n => texEscape(n.name.replace(/ \d{4}$/, '')).replace(/-/g, '{-}')) // drops the homonym suffix ("Jian Sun 0001"); dblp writes Bo{-}Yin
     .join(' and\n' + ' '.repeat(18));
+  const text = value => texEscape(protectCapitals(value || ''));
   const arxiv = info.journal === 'CoRR' && /^abs\/(.+)/.exec(info.volume || '');
   const values = {
     author: people('#AuthorSignature'),
     editor: people('#EditorSignature'),
-    title: texEscape(protectCapitals(info.title.replace(/\.$/, ''))),
-    booktitle: texEscape(info.booktitle || info.book || ''),
-    journal: texEscape(info.journal || ''),
-    series: texEscape(info.series || ''),
+    title: text(info.title.replace(/\.$/, '')),
+    booktitle: text(info.booktitle || info.book),
+    journal: text(info.journal),
+    series: text(info.series),
     volume: info.volume || info.seriesVolume,
     number: info.number,
     pages: info.pages && info.pages.replace(/-+/g, '--'),
-    publisher: texEscape(info.publisher || info.partPublisher || ''),
+    publisher: text(info.publisher || info.partPublisher),
     year: info.year,
     url: info.url,
     doi: info.doi && info.doi.replace('https://doi.org/', ''),
