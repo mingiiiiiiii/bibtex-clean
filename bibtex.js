@@ -36,7 +36,8 @@ function parseBibtex(text) {
 
 // Field value without delimiters, braces, LaTeX commands or line breaks.
 function plain(value) {
-  return value.replace(/\\[a-zA-Z]+|\\./g, '').replace(/[{}"]/g, '').replace(/\s+/g, ' ').trim();
+  return value.replace(/\\(ss|ae|oe|AE|OE|[oOlLij])(?![a-zA-Z])/g, '$1') // letters written as commands, e.g. {\ss}, {\o}, {\'{\i}}
+    .replace(/\\[a-zA-Z]+|\\./g, '').replace(/[{}"]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 // First author's last name + year + first significant title word, e.g. vaswani2017attention.

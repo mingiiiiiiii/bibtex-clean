@@ -13,7 +13,12 @@
   fieldset { border: 1px solid #8886; border-radius: 6px; margin: 0 0 1rem; display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
   legend { font-weight: 600; padding: 0 .4rem; }
   label { white-space: nowrap; }
-  label small { opacity: .65; }
+  small { opacity: .65; }
+  form { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
+  form input { flex: 1; max-width: 40rem; padding: .4rem .6rem; font: inherit; }
+  #results { list-style: none; margin: 0 0 1rem; padding: 0; }
+  #results button { width: 100%; padding: .35rem .6rem; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-bottom: 1px solid #8884; cursor: pointer; }
+  #results button:hover { background: #8882; }
   .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
   @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } }
   textarea { width: 100%; height: 28rem; box-sizing: border-box; padding: .6rem; font: .82rem/1.45 ui-monospace, monospace; resize: vertical; }
@@ -22,7 +27,14 @@
 </head>
 <body>
 <h1>dblp BibTeX 정리</h1>
-<p>dblp에서 복사한 BibTeX를 입력창에 붙여 넣으면, 선택한 항목을 지운 결과가 클립보드에 자동으로 복사됩니다.</p>
+<p>논문 제목으로 검색해서 고르거나 dblp에서 복사한 BibTeX를 입력창에 붙여 넣으면, 선택한 항목을 지운 결과가 클립보드에 자동으로 복사됩니다.</p>
+
+<form id="search">
+  <input id="query" type="search" autocomplete="off" autofocus placeholder="논문 제목으로 dblp 검색 (단어는 끝까지 정확하게 입력)">
+  <button>검색</button>
+  <span id="search-status" role="status"></span>
+</form>
+<ul id="results"></ul>
 
 <fieldset id="fields"><legend>지울 항목</legend></fieldset>
 
@@ -36,7 +48,7 @@
 <div class="panes">
   <section>
     <h2>입력</h2>
-    <textarea id="input" wrap="off" spellcheck="false" autocomplete="off" autofocus placeholder="@inproceedings{DBLP:conf/...,&#10;  author       = {...},&#10;  ...&#10;}"></textarea>
+    <textarea id="input" wrap="off" spellcheck="false" autocomplete="off" placeholder="@inproceedings{DBLP:conf/...,&#10;  author       = {...},&#10;  ...&#10;}"></textarea>
   </section>
   <section>
     <h2>결과 <button id="copy" type="button">복사</button> <span id="status" role="status"></span></h2>
@@ -45,6 +57,7 @@
 </div>
 
 <script src="bibtex.js"></script>
+<script src="dblp.js"></script>
 <script>
 const FIELDS = ['timestamp', 'biburl', 'bibsource', 'url', 'doi', 'editor', 'publisher', 'series', 'address', 'month', 'volume', 'number', 'pages', 'eprinttype', 'eprint'];
 const ALWAYS_KEPT = ['author', 'title', 'booktitle', 'journal', 'year'];
@@ -104,6 +117,40 @@ for (const box of document.querySelectorAll('[data-option]')) {
 }
 input.oninput = run;
 document.getElementById('copy').onclick = () => { if (output.value) copy(); };
+
+// Shows `message` while a dblp request runs, then the text the task returns (if any).
+const searchStatus = document.getElementById('search-status');
+async function withSearchStatus(message, task) {
+  searchStatus.textContent = message;
+  try {
+    searchStatus.textContent = await task() || '';
+  } catch (error) {
+    console.error(error);
+    searchStatus.textContent = 'dblp 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.';
+  }
+}
+
+document.getElementById('search').onsubmit = event => {
+  event.preventDefault();
+  withSearchStatus('검색 중…', async () => {
+    const hits = await searchDblp(document.getElementById('query').value);
+    document.getElementById('results').replaceChildren(...hits.map(hit => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      const venue = document.createElement('small');
+      button.type = 'button';
+      venue.textContent = hit.venue ? ` · ${hit.venue}` : '';
+      button.append(hit.label, venue);
+      button.onclick = () => withSearchStatus('dblp에서 가져오는 중…', async () => {
+        input.value = await fetchDblpBibtex(hit.pub);
+        run();
+      });
+      item.append(button);
+      return item;
+    }));
+    return hits.length ? '' : '검색 결과가 없습니다. 제목에 들어 있는 단어를 끝까지 정확하게 입력했는지 확인해 주세요.';
+  });
+};
 run();
 </script>
 </body>
