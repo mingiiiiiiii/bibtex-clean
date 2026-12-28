@@ -36,8 +36,10 @@ function parseBibtex(text) {
 
 // Field value without delimiters, braces, LaTeX commands or line breaks.
 function plain(value) {
-  return value.replace(/\\(ss|ae|oe|AE|OE|[oOlLij])(?![a-zA-Z])/g, '$1') // letters written as commands, e.g. {\ss}, {\o}, {\'{\i}}
-    .replace(/\\[a-zA-Z]+|\\./g, '').replace(/[{}"]/g, '').replace(/\s+/g, ' ').trim();
+  // A command name may be followed by a space that belongs to it, as in {\v c}.
+  return value.replace(/\\(aa|AA)(?![a-zA-Z])\s*/g, (all, letter) => letter[0]) // {\aa} is å
+    .replace(/\\(ss|ae|oe|AE|OE|[oOlLij])(?![a-zA-Z])\s*/g, '$1') // letters written as commands, e.g. {\ss}, {\o}, {\'{\i}}
+    .replace(/\\[a-zA-Z]+\s*|\\./g, '').replace(/[{}"]/g, '').replace(/~/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 // First author's last name + year + first significant title word, e.g. vaswani2017attention.
@@ -46,25 +48,27 @@ function citationKey(author, year, title) {
     .replace(/ \d+$/, '') // dblp homonym suffix, e.g. "Wei Wang 0001"
     .replace(/ (Jr\.?|Sr\.?|II|III|IV)$/, '');
   const last = first.includes(',') ? first.split(',')[0] : first.split(' ').pop();
-  const word = plain(title).toLowerCase().split(/[^a-z0-9]+/).find(w => w && !STOP_WORDS.has(w));
-  return last.normalize('NFD').toLowerCase().replace(/[^a-z]/g, '') + plain(year) + (word || '');
+  const word = plain(title).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .split(/[^a-z0-9]+/).find(w => w && !STOP_WORDS.has(w));
+  return last.normalize('NFD').toLowerCase().replace(/[^a-z]/g, '') + plain(year).replace(/\D/g, '') + (word || '');
 }
 
 // Cuts a booktitle right after the first "<Name> <year>" (e.g. "{ICML} 2020"),
-// dropping the date and location that dblp appends after it.
+// dropping the date and location that dblp appends after it. A leading tag
+// such as "{CCS} '21:" is not that point: the conference name comes after it.
 function stripVenueDetails(value) {
   const nameYear = /([^\s,]+)\s+(?:'\d\d|(?:19|20)\d\d)(?!\d)/g;
   let m;
   while ((m = nameYear.exec(value))) {
     const name = m[1].replace(/[{}"]/g, '');
-    if (!/^[A-Z]/.test(name) || MONTH.test(name)) continue;
+    if (!/^[A-Z]/.test(name) || MONTH.test(name) || value[nameYear.lastIndex] === ':') continue;
     const cut = value.slice(0, nameYear.lastIndex) + value.slice(-1);
     return cut.split('{').length === cut.split('}').length ? cut : value;
   }
   return value;
 }
 
-// options: { remove: [field names], key, venue, arxiv, dropUrl }
+// options: { remove: [field names], key, venue, arxiv, dropUrl, keepCase }
 function cleanEntry(entry, options) {
   let fields = entry.fields.map(f => ({ ...f }));
   const field = name => fields.find(f => f.name === name);
@@ -82,8 +86,14 @@ function cleanEntry(entry, options) {
     const id = journal && volume && plain(journal.value) === 'CoRR' && /^abs\/(.+)/.exec(plain(volume.value));
     if (id) {
       journal.value = `{arXiv preprint arXiv:${id[1]}}`;
-      fields = fields.filter(f => f !== volume);
+      // The id is in the journal now; styles that print eprint would repeat it.
+      fields = fields.filter(f => f !== volume && f.name !== 'eprint' && f.name !== 'eprinttype');
     }
+  }
+  if (options.keepCase && field('title')) {
+    // An extra pair of braces stops styles from lowercasing the title.
+    const title = field('title');
+    title.value = `${title.value[0]}{${title.value.slice(1, -1)}}${title.value.slice(-1)}`;
   }
   fields = fields.filter(f => !options.remove.includes(f.name));
   // Only when the doi itself is kept; entries without one (ePrint, USENIX) keep their url.
