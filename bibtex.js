@@ -4,6 +4,8 @@
 const STOP_WORDS = new Set(['a', 'an', 'the', 'on', 'of', 'for', 'in', 'to', 'and', 'with', 'from', 'by', 'at']);
 const MONTH = /^(January|February|March|April|May|June|July|August|September|October|November|December)$/;
 const NAME_SUFFIX = 'Jr\\.?|Sr\\.?|II|III|IV';
+// Words that belong to the surname they stand before, whatever their case ("Della Monica").
+const NAME_PARTICLES = new Set(['de', 'del', 'della', 'di', 'da', 'dos', 'das', 'du', 'van', 'von', 'der', 'den', 'ter', 'le', 'la', 'el', 'al', 'bin', 'ibn', 'ben', 'abu', 'st.', 'san']);
 // Letters that have no accent to strip, for citation keys.
 const KEY_LETTERS = { 'ß': 'ss', 'ø': 'o', 'Ø': 'O', 'æ': 'ae', 'Æ': 'AE', 'œ': 'oe', 'Œ': 'OE', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i' };
 
@@ -75,7 +77,8 @@ function citationKey(author, year, title) {
   const first = plain(author).split(/ and /i)[0]
     .replace(/ \d+$/, '') // dblp homonym suffix, e.g. "Wei Wang 0001"
     .replace(new RegExp(` (${NAME_SUFFIX})$`), '');
-  const last = first.includes(',') ? first.split(',')[0] : first.split(' ').pop();
+  // The surname's last word, whether the name is "First van Last" or "van Last, First".
+  const last = first.split(',')[0].split(' ').pop();
   const name = keyPart(last).replace(/[^a-z]/g, '');
   const word = keyPart(plain(title)).split(/[^a-z0-9]+/).find(w => w && !STOP_WORDS.has(w));
   return name && name + plain(year).replace(/\D/g, '') + (word || '');
@@ -100,13 +103,23 @@ function stripVenueDetails(value) {
 
 // "Ronald E. Thompson III" -> "Thompson, III, Ronald E." for every name in an
 // author or editor value. BibTeX takes the last word as the surname, so the
-// form dblp exports prints as "R. E. T. III". Lowercase particles stay with
-// the surname ("van Beethoven").
+// form dblp exports prints as "R. E. T. III". The surname is the word before
+// the suffix plus any particles in front of it ("van Beethoven", "Della
+// Monica"). A surname of two ordinary words cannot be told from a middle name
+// unless dblp has tied it ("Garc{\'{\i}}a{ }M{\'{a}}rquez").
 function fixNameSuffixes(value) {
   if (!isSingleString(value)) return value;
-  const name = new RegExp(`^(.+?)\\s+((?:\\p{Ll}\\S*\\s+)*\\S+)\\s+(${NAME_SUFFIX})$`, 'u');
+  const suffix = new RegExp(`^(${NAME_SUFFIX})$`);
   const names = value.slice(1, -1).split(/(\s+and\s+)/); // separators are kept at odd indexes
-  return value[0] + names.map((part, i) => i % 2 || part.includes(',') ? part : part.replace(name, '$2, $3, $1')).join('') + value.slice(-1);
+  return value[0] + names.map((part, i) => {
+    // A word may contain brace groups, so a tied surname such as "Della{ }Monica" is one word.
+    const words = part.match(/(?:[^\s{}]|\{(?:[^{}]|\{[^{}]*\})*\})+/g) || [];
+    const readable = words.join(' ') === part.trim().replace(/\s+/g, ' ');
+    if (i % 2 || part.includes(',') || words.length < 3 || !suffix.test(words[words.length - 1]) || !readable) return part;
+    let start = words.length - 2; // index of the surname's first word; at least one given name stays in front
+    while (start > 1 && (/^\p{Ll}/u.test(words[start - 1]) || NAME_PARTICLES.has(words[start - 1].toLowerCase()))) start--;
+    return `${words.slice(start, -1).join(' ')}, ${words[words.length - 1]}, ${words.slice(0, start).join(' ')}`;
+  }).join('') + value.slice(-1);
 }
 
 // options: { remove: [field names], key, venue, arxiv, dropUrl, keepCase }
