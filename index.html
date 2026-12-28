@@ -73,8 +73,14 @@ const FIELDS = ['timestamp', 'biburl', 'bibsource', 'url', 'doi', 'editor', 'pub
 const ALWAYS_KEPT = ['author', 'title', 'booktitle', 'journal', 'year'];
 const STORAGE_KEY = 'bibtex-clean';
 
-const state = JSON.parse(localStorage.getItem(STORAGE_KEY)) ||
-  { remove: ['timestamp', 'biburl', 'bibsource'], key: false, venue: false, arxiv: false, dropUrl: false, keepCase: false };
+const DEFAULTS = { remove: ['timestamp', 'biburl', 'bibsource'], key: false, venue: false, arxiv: false, dropUrl: false, keepCase: false };
+
+// Saved settings on top of the defaults. Storage that is unreadable or holds
+// something else leaves the defaults in place.
+let saved;
+try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { /* keep the defaults */ }
+const state = { ...DEFAULTS, ...saved };
+state.remove = Array.isArray(state.remove) ? state.remove.filter(name => !ALWAYS_KEPT.includes(name)) : DEFAULTS.remove;
 
 const input = document.getElementById('input');
 const output = document.getElementById('output');
@@ -82,10 +88,11 @@ const status = document.getElementById('status');
 const copyButton = document.getElementById('copy');
 const fieldsBox = document.getElementById('fields');
 let shownFields = '';
+let summary = '';
 
 function saveAndRun() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   run();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
 // Checkboxes for the usual dblp fields plus any other field found in the input.
@@ -108,13 +115,18 @@ function renderFields(entries) {
   }));
 }
 
-// Clearing the status on every change shows that the new result is not copied yet.
+// The status says how many entries the result holds and names any entry that
+// could not be read completely. Every change replaces a "copied" message, so
+// that message always refers to the result on screen.
 function run() {
   const entries = parseBibtex(input.value);
   renderFields(entries);
   output.value = cleanEntries(entries, state).map(formatEntry).join('\n');
   copyButton.disabled = !entries.length;
-  status.textContent = !entries.length && input.value.trim() ? 'BibTeX 항목을 찾지 못했습니다.' : '';
+  const broken = entries.filter(entry => !entry.complete).map(entry => entry.key);
+  summary = !entries.length ? (input.value.trim() ? 'BibTeX 항목을 찾지 못했습니다.' : '')
+    : `${entries.length}건` + (broken.length ? ` · ⚠ 끝까지 읽지 못해서 내용이 빠진 항목이 있습니다: ${broken.join(', ')}. 입력에서 해당 항목의 형식을 확인해 주세요.` : '');
+  status.textContent = summary;
 }
 
 for (const box of document.querySelectorAll('[data-option]')) {
@@ -123,7 +135,7 @@ for (const box of document.querySelectorAll('[data-option]')) {
 }
 input.oninput = run;
 copyButton.onclick = () => navigator.clipboard.writeText(output.value).then(
-  () => { status.textContent = '클립보드에 복사했습니다.'; },
+  () => { status.textContent = `클립보드에 복사했습니다. ${summary}`; },
   () => { status.textContent = '복사하지 못했습니다. 결과 칸의 내용을 직접 선택해서 복사해 주세요.'; });
 
 // Shows `message` while a dblp request runs, then the text the task returns (if any).
@@ -150,7 +162,11 @@ document.getElementById('search').onsubmit = event => {
       venue.textContent = hit.venue ? ` · ${hit.venue}` : '';
       button.append(hit.label, venue);
       button.onclick = () => withSearchStatus('dblp에서 가져오는 중…', async () => {
-        input.value = await fetchDblpBibtex(hit.pub);
+        const before = input.value;
+        const bibtex = await fetchDblpBibtex(hit.pub);
+        // Whatever the user typed or pasted while this was loading stays.
+        if (input.value !== before) return '불러오는 동안 입력이 바뀌어서, 가져온 항목을 넣지 않았습니다.';
+        input.value = bibtex;
         run();
       });
       item.append(button);
