@@ -107,7 +107,7 @@ function copy() {
 function run() {
   const entries = parseBibtex(input.value);
   renderFields(entries);
-  output.value = entries.map(e => formatEntry(cleanEntry(e, state))).join('\n');
+  output.value = cleanEntries(entries, state).map(formatEntry).join('\n');
   if (entries.length) copy();
   else status.textContent = input.value.trim() ? 'BibTeX 항목을 찾지 못했습니다.' : '';
 }

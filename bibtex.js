@@ -42,7 +42,9 @@ function plain(value) {
 
 // First author's last name + year + first significant title word, e.g. vaswani2017attention.
 function citationKey(author, year, title) {
-  const first = plain(author).split(/ and /i)[0].replace(/ \d+$/, ''); // dblp homonym suffix, e.g. "Wei Wang 0001"
+  const first = plain(author).split(/ and /i)[0]
+    .replace(/ \d+$/, '') // dblp homonym suffix, e.g. "Wei Wang 0001"
+    .replace(/ (Jr\.?|Sr\.?|II|III|IV)$/, '');
   const last = first.includes(',') ? first.split(',')[0] : first.split(' ').pop();
   const word = plain(title).toLowerCase().split(/[^a-z0-9]+/).find(w => w && !STOP_WORDS.has(w));
   return last.normalize('NFD').toLowerCase().replace(/[^a-z]/g, '') + plain(year) + (word || '');
@@ -89,6 +91,21 @@ function cleanEntry(entry, options) {
     fields = fields.filter(f => f.name !== 'url');
   }
   return { type: entry.type, key, fields };
+}
+
+// Cleans all entries. Rewritten citation keys that come out equal within the
+// batch get a, b, c... appended.
+function cleanEntries(entries, options) {
+  const cleaned = entries.map(entry => cleanEntry(entry, options));
+  if (!options.key) return cleaned;
+  const total = new Map(), used = new Map();
+  cleaned.forEach(entry => total.set(entry.key, (total.get(entry.key) || 0) + 1));
+  return cleaned.map(entry => {
+    if (total.get(entry.key) === 1) return entry;
+    const index = used.get(entry.key) || 0;
+    used.set(entry.key, index + 1);
+    return { ...entry, key: entry.key + String.fromCharCode(97 + index) };
+  });
 }
 
 // Same layout as dblp: names padded to 12 columns, so multi-line values stay aligned.
