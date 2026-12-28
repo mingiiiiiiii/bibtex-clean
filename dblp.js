@@ -37,9 +37,10 @@ async function sparql(query) {
 }
 
 // Records whose title contains every word of `text`, shortest titles first
-// so that an exact title match comes out on top.
+// so that an exact title match comes out on top. A word ending in * matches
+// any word that starts with it. NFKC undoes the ligatures of text copied from PDFs.
 async function searchDblp(text) {
-  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
+  const words = (text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+\*?/gu) || []).join(' ');
   if (!words) return [];
   return sparql(`SELECT ?pub ?label ?venue WHERE {
     ?match ql:contains-entity ?title ; ql:contains-word "${words}" .
@@ -66,12 +67,14 @@ function texEscape(text) {
     .normalize('NFC');
 }
 
-// Braces the words BibTeX styles must not lowercase: a word that starts with a
-// capital and has only capitals, digits and -./+:() after it, e.g. {NTT:},
-// {M1}, {IACR}, {ML-KEM}, "Adam: {A} Method". Not braced: "5G", "USA,", "LLM?".
-function protectCapitals(text) {
+// Escapes a title, venue or publisher name and braces the words BibTeX styles
+// must not lowercase: a word that starts with a capital and has only capitals,
+// digits and -./+:()&# after it, e.g. {NTT:}, {M1}, {IACR}, {ML-KEM},
+// {C{\&}C}, "Adam: {A} Method". Not braced: "5G", "USA,", "LLM?".
+function texTitle(text) {
   return text.replace(/\S+/g, (word, index) =>
-    /^\(?\p{Lu}[\p{Lu}\p{N}\-.\/+:()]*$/u.test(word) && !(index === 0 && word.length === 1) ? `{${word}}` : word);
+    /^\(?\p{Lu}[\p{Lu}\p{N}\-.\/+:()&#]*$/u.test(word) && !(index === 0 && word.length === 1)
+      ? `{${texEscape(word)}}` : texEscape(word));
 }
 
 // Breaks a value at the first space after 65 characters, with dblp's 18-column indent.
@@ -94,6 +97,7 @@ async function fetchDblpBibtex(pub) {
       OPTIONAL { ?pub dblp:primaryDocumentPage ?url }
       OPTIONAL { ?pub dblp:doi ?doi }
       OPTIONAL { ?pub dblp:publishedBy ?publisher }
+      OPTIONAL { ?pub dblp:thesisAcceptedBySchool ?school }
       OPTIONAL {
         ?pub dblp:publishedAsPartOf ?part . ?part dblp:title ?booktitle .
         OPTIONAL { ?part dblp:publishedBy ?partPublisher }
@@ -114,7 +118,7 @@ async function fetchDblpBibtex(pub) {
   const people = role => names.filter(n => n.role.endsWith(role))
     .map(n => texEscape(n.name.replace(/ \d{4}$/, '')).replace(/-/g, '{-}')) // drops the homonym suffix ("Jian Sun 0001"); dblp writes Bo{-}Yin
     .join(' and\n' + ' '.repeat(18));
-  const text = value => protectCapitals(texEscape(value || ''));
+  const text = value => texTitle(value || '');
   const arxiv = info.journal === 'CoRR' && /^abs\/(.+)/.exec(info.volume || '');
   const values = {
     author: people('#AuthorSignature'),
@@ -127,6 +131,7 @@ async function fetchDblpBibtex(pub) {
     number: info.number,
     pages: info.pages && info.pages.replace(/-+/g, '--'),
     publisher: text(info.publisher || info.partPublisher),
+    school: text(info.school),
     year: info.year,
     url: info.url,
     doi: info.doi && info.doi.replace('https://doi.org/', ''),
